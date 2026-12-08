@@ -1,0 +1,9 @@
+{
+  "name": "emd-module-export",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Multi-format export and clipboard copy module for Event Model Diagram Maker",
+  "scripts": {
+    "test": "node --test test.mjs"
+  }
+}

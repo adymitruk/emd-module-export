@@ -1,0 +1,6 @@
+{
+  "id": "export",
+  "name": "Export & Clipboard",
+  "description": "Export or copy the Event Model Diagram to Lucidchart, Google Drawings, Miro, draw.io, Excalidraw, Mermaid, and SVG.",
+  "main": "module.js"
+}
