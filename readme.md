@@ -1,6 +1,6 @@
 # Export & Clipboard (`modules/export`)
 
-Exports the active Event Model Diagram to external diagramming and whiteboarding tools or copies it directly to the system clipboard in the target tool's native paste format.
+Exports the active Event Model Diagram (including 2-slice split-gear **PRO** processor units merged at the seam with `RMO TODO -> PRO -> COM -> EVT` flows) to external diagramming and whiteboarding tools or copies it directly to the system clipboard in the target tool's native paste format.
 
 ## Supported Targets
 

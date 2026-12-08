@@ -234,7 +234,11 @@
           maps.push({ slc, text: cleanText(mapEl.textContent) });
         }
       }
-      cell.querySelectorAll(":scope > article").forEach((art) => {
+      const arts =
+        band === "uba"
+          ? cell.querySelectorAll(":scope > article, :scope > .pro-dock > article")
+          : cell.querySelectorAll(":scope > article");
+      arts.forEach((art) => {
         const kind = ["scr", "pro", "com", "rmo", "evt", "err"].find((k) => art.classList.contains(k));
         if (!kind) return;
         const id = art.id || `${kind}-${slc}-${autoIdx++}`;
@@ -323,28 +327,55 @@
     const usrs = raw.usrs.length ? raw.usrs : raw.cards.some((c) => c.band === "uba") ? [{ lane: "user", name: "User" }] : [];
     const svcs = raw.svcs.length ? raw.svcs : raw.cards.some((c) => c.band === "lba") ? [{ lane: "system", name: "System" }] : [];
 
+    // Detect 2-slice PRO units (left RMO+PRO slice -> right COM+PRO slice in same UBA lane).
+    const proPairs = [];
+    const hiddenLeftProIds = new Set();
+    const rightProPairById = new Map();
+    for (let s = 1; s < sliceCount; s++) {
+      const rmo = raw.cards.find((c) => c.slc === s && c.band === "mba" && c.kind === "rmo");
+      const com = raw.cards.find((c) => c.slc === s + 1 && c.band === "mba" && c.kind === "com");
+      if (!rmo || !com) continue;
+      raw.cards
+        .filter((c) => c.slc === s && c.band === "uba" && c.kind === "pro")
+        .forEach((lp) => {
+          const rp = raw.cards.find(
+            (c) => c.slc === s + 1 && c.band === "uba" && c.kind === "pro" && c.lane === lp.lane
+          );
+          if (rp) {
+            const pair = { leftSlc: s, rightSlc: s + 1, leftProId: lp.id, rightProId: rp.id, rmoId: rmo.id, comId: com.id };
+            proPairs.push(pair);
+            hiddenLeftProIds.add(lp.id);
+            rightProPairById.set(rp.id, pair);
+          }
+        });
+    }
+
     // Estimate each card width & height from title + bodyLines
-    const sizedCards = raw.cards.map((c) => {
-      const pal = PALETTE[c.kind] || PALETTE.scr;
-      const lines = c.bodyLines || [];
-      const maxChars = Math.max(
-        c.title.length,
-        lines.reduce((m, l) => Math.max(m, l.length), 0),
-        14
-      );
-      const w = Math.max(190, Math.min(360, maxChars * 7.6 + 32));
-      const h = lines.length ? hdrH + 14 + lines.length * 18 : 54;
-      return {
-        ...c,
-        w: Math.round(w),
-        h: Math.round(h),
-        hdrH: lines.length ? hdrH : Math.round(h),
-        hasBody: lines.length > 0,
-        fill: pal.fill,
-        hdrFill: pal.hdrFill,
-        stroke: pal.stroke,
-      };
-    });
+    const sizedCards = raw.cards
+      .filter((c) => !hiddenLeftProIds.has(c.id))
+      .map((c) => {
+        const pal = PALETTE[c.kind] || PALETTE.scr;
+        const lines = c.bodyLines || [];
+        const maxChars = Math.max(
+          c.title.length,
+          lines.reduce((m, l) => Math.max(m, l.length), 0),
+          14
+        );
+        const pair = rightProPairById.get(c.id) || null;
+        const w = pair ? 136 : c.kind === "pro" ? 136 : Math.max(190, Math.min(360, maxChars * 7.6 + 32));
+        const h = pair ? 78 : c.kind === "pro" ? 72 : lines.length ? hdrH + 14 + lines.length * 18 : 54;
+        return {
+          ...c,
+          w: Math.round(w),
+          h: Math.round(h),
+          hdrH: lines.length ? hdrH : Math.round(h),
+          hasBody: lines.length > 0,
+          fill: pal.fill,
+          hdrFill: pal.hdrFill,
+          stroke: pal.stroke,
+          pair,
+        };
+      });
 
     const colWidths = new Array(sliceCount + 1).fill(210);
     for (const c of sizedCards) {
@@ -405,7 +436,9 @@
       const cellKey = `${bKey}:${c.slc}`;
       const stackY = placedByBandSlice.get(cellKey) || 0;
       placedByBandSlice.set(cellKey, stackY + c.h + 14);
-      const cx = colX[c.slc] + (colWidths[c.slc] - c.w) / 2;
+      const cx = c.pair
+        ? (colX[c.pair.leftSlc] + colWidths[c.pair.leftSlc] + colX[c.pair.rightSlc]) / 2 - c.w / 2
+        : colX[c.slc] + (colWidths[c.slc] - c.w) / 2;
       const cy = (rowY[bKey] || curY) + stackY;
       return {
         ...c,
@@ -415,6 +448,10 @@
     });
 
     const cardMap = new Map(cards.map((c) => [c.id, c]));
+    proPairs.forEach((p) => {
+      const rc = cardMap.get(p.rightProId);
+      if (rc) cardMap.set(p.leftProId, rc);
+    });
 
     const workflows = raw.wfls
       .filter((w) => w.start >= 1 && w.end >= w.start)
@@ -466,18 +503,25 @@
     const flows = [];
     const seenEdge = new Set();
     function pushFlow(fromId, toId, label, kind) {
-      if (!cardMap.has(fromId) || !cardMap.has(toId) || fromId === toId) return;
-      const key = `${fromId}->${toId}`;
+      const src = cardMap.get(fromId);
+      const dst = cardMap.get(toId);
+      if (!src || !dst || src.id === dst.id) return;
+      const key = `${src.id}->${dst.id}`;
       if (seenEdge.has(key)) return;
       seenEdge.add(key);
       flows.push({
         id: `edge-${flows.length + 1}`,
-        fromId,
-        toId,
+        fromId: src.id,
+        toId: dst.id,
         label: label || "",
         edgeKind: kind,
       });
     }
+
+    proPairs.forEach((p) => {
+      pushFlow(p.rmoId, p.rightProId, "", "pro-in");
+      pushFlow(p.rightProId, p.comId, "", "pro-out");
+    });
 
     for (let s = 1; s <= sliceCount; s++) {
       const sliceCards = cards.filter((c) => c.slc === s);

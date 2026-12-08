@@ -969,12 +969,14 @@
     for (const c of model.cards) {
       if (c.kind === "pro") {
         const cx = c.x + c.w / 2;
-        const cy = c.y + c.h / 2;
+        const cy = c.y + c.h / 2 + 10;
+        const gx = Math.round(cx - 24);
+        const gy = Math.round(cy - 24);
         parts.push(
-          `  <rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" rx="${Math.round(c.h / 2)}" fill="${c.fill}" stroke="${c.stroke}" stroke-width="1.5"/>`
+          `  <text x="${cx}" y="${c.y + 14}" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827">${escXml(c.title)}</text>`
         );
         parts.push(
-          `  <text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="12" font-weight="700" fill="#111827">${escXml(c.title)}</text>`
+          `  <g transform="translate(${gx},${gy})"><path fill="#334155" fill-rule="evenodd" d="M39.10 20.51 L44.74 20.71 L44.74 27.29 L39.10 27.49 L37.14 32.21 L40.99 36.34 L36.34 40.99 L32.21 37.14 L27.49 39.10 L27.29 44.74 L20.71 44.74 L20.51 39.10 L15.79 37.14 L11.66 40.99 L7.01 36.34 L10.86 32.21 L8.90 27.49 L3.26 27.29 L3.26 20.71 L8.90 20.51 L10.86 15.79 L7.01 11.66 L11.66 7.01 L15.79 10.86 L20.51 8.90 L20.71 3.26 L27.29 3.26 L27.49 8.90 L32.21 10.86 L36.34 7.01 L40.99 11.66 L37.14 15.79 Z M24 17 A7 7 0 1 0 24 31 A7 7 0 1 0 24 17 Z"/><line x1="24" y1="2" x2="24" y2="46" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1"/></g>`
         );
         continue;
       }

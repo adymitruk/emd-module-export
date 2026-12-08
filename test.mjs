@@ -84,3 +84,41 @@ test("export module produces valid Lucidchart, Google Drawings/SVG, Miro, draw.i
   assert.ok(svg.includes("</svg>"));
   assert.ok(svg.includes("Setup Wizard"));
 });
+
+test("export module merges 2-slice PRO unit at the seam with full RMO->PRO->COM->EVT flow and vector gear", () => {
+  const events = [
+    { type: "BoardTitleSet", title: "Cross-Service PRO" },
+    { type: "UserAdded", name: "Alex (Admin)", lane: "alex" },
+    { type: "ServiceAdded", name: "Orders", lane: "orders" },
+    { type: "ServiceAdded", name: "Billing", lane: "billing" },
+    { type: "WorkflowAdded", goal: "Place and bill order" },
+    { type: "SliceAdded", wflIndex: 0, sliceType: "com", at: 1, autoPlaceholder: true },
+    { type: "SliceAdded", wflIndex: 0, sliceType: "pro", at: 2, autoPlaceholder: true },
+  ];
+  const state = builder.projectEvents(events);
+  // Join SLC1 EVT (Orders) -> SLC2 TODO RMO
+  const evt1 = Object.values(state.cardsById).find((c) => c.slc === 1 && c.kind === "evt");
+  const rmo2 = Object.values(state.cardsById).find((c) => c.slc === 2 && c.kind === "rmo");
+  builder.applyEvent(state, { type: "JoinAdded", fromId: evt1.id, toId: rmo2.id });
+  // Move SLC3 EVT into Billing service
+  const evt3 = Object.values(state.cardsById).find((c) => c.slc === 3 && c.kind === "evt");
+  builder.applyEvent(state, { type: "CardMovedLane", cardId: evt3.id, lane: "billing" });
+  builder.applyEvent(state, { type: "CardRenamed", cardId: "pro-processor", title: "Order Biller" });
+
+  const model = extractModel(state);
+  const pros = model.cards.filter((c) => c.kind === "pro");
+  assert.equal(pros.length, 1, "PRO halves merge into one unified gear card");
+  assert.equal(pros[0].title, "Order Biller");
+  assert.ok(
+    model.flows.some((f) => f.fromId === rmo2.id && f.toId === pros[0].id),
+    "flow enters merged PRO from TODO RMO"
+  );
+  assert.ok(
+    model.flows.some((f) => f.fromId === pros[0].id && f.edgeKind === "pro-out"),
+    "flow exits merged PRO into COM"
+  );
+
+  const svg = exporters.toSvg(model);
+  assert.ok(svg.includes("fill-rule=\"evenodd\""), "SVG renders vector 8-tooth gear for PRO");
+  assert.ok(svg.includes("Order Biller"));
+});
