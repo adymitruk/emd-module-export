@@ -24,7 +24,7 @@ test("export module produces valid Lucidchart, Google Drawings/SVG, Miro, draw.i
   const model = extractModel(state);
 
   assert.equal(model.title, "Unconference organizer");
-  assert.equal(model.slices.length, 53);
+  assert.equal(model.slices.length, 55);
   assert.ok(model.workflows.length >= 6);
   assert.ok(model.cards.length > 50);
   assert.ok(model.flows.length > 60);
