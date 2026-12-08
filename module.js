@@ -6,6 +6,11 @@
   const base = new URL("./", document.currentScript.src);
   const deps = ["model.js", "exporters.js"];
 
+  const EXPORT_SVG =
+    '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">' +
+    '<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M8.5 4.5H5a2 2 0 0 0-2 2v8.5a2 2 0 0 0 2 2h8.5a2 2 0 0 0 2-2V11.5M10.5 9.5L16.5 3.5M12 3.5h4.5V8"/>' +
+    "</svg>";
+
   let session = null;
 
   function loadDeps(i, done) {
@@ -262,9 +267,12 @@
       btn = document.createElement("button");
       btn.type = "button";
       btn.id = "emd-export-btn";
-      btn.className = "emd-corner-btn emd-tool-pill";
-      btn.title = "Export or Copy to Lucidchart, Google Drawings, Miro, draw.io, Excalidraw, SVG";
-      btn.textContent = "↗ Export";
+      btn.className = "emd-corner-btn";
+      const tip = "Export & copy (Lucidchart, Google Drawings, Miro…)";
+      btn.title = tip;
+      btn.setAttribute("data-tooltip", tip);
+      btn.setAttribute("aria-label", tip);
+      btn.innerHTML = EXPORT_SVG;
       btn.setAttribute("aria-expanded", "false");
       btn.setAttribute("aria-controls", "emd-export-pop");
       btn.addEventListener("click", (e) => {
@@ -283,6 +291,7 @@
         if (nextOpen && window.emdSettings && window.emdSettings.setHeaderOpen) {
           window.emdSettings.setHeaderOpen(true);
         }
+        window.dispatchEvent(new Event("emd:dialog-change"));
       });
       tools.appendChild(btn);
     }
@@ -364,8 +373,10 @@
   function closePop() {
     const pop = document.getElementById("emd-export-pop");
     const btn = document.getElementById("emd-export-btn");
+    const wasOpen = !!(pop && pop.classList.contains("is-open"));
     if (pop) pop.classList.remove("is-open");
     if (btn) btn.setAttribute("aria-expanded", "false");
+    if (wasOpen) window.dispatchEvent(new Event("emd:dialog-change"));
   }
 
   function install() {
