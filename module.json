@@ -2,5 +2,16 @@
   "id": "export",
   "name": "Export & Clipboard",
   "description": "Export or copy the Event Model Diagram to Lucidchart, Google Drawings, Miro, draw.io, Excalidraw, Mermaid, and SVG.",
-  "main": "module.js"
+  "main": "module.js",
+  "dependencies": [],
+  "help": {
+    "summary": "Multi-format diagram export and rich clipboard integration for external whiteboards.",
+    "details": [
+      "Adds the Export icon button to the top toolbar (beside AST).",
+      "Lucidchart: copy clipboard payload for direct Ctrl+V paste or download a native .lucid archive.",
+      "Google Drawings & Slides: copy HTML/vector clipboard payload and EMF/SVG exports.",
+      "Miro: copy TSV table sticky-note/card grid for paste or download CSV / SVG.",
+      "draw.io, Excalidraw & Mermaid: copy mxGraph XML / Excalidraw JSON / Mermaid flowchart or download standalone .svg."
+    ]
+  }
 }
