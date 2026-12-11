@@ -24,7 +24,7 @@ test("export module produces valid Lucidchart, Google Drawings/SVG, Miro, draw.i
   const model = extractModel(state);
 
   assert.equal(model.title, "Unconference organizer");
-  assert.equal(model.slices.length, 64);
+  assert.equal(model.slices.length, 67);
   assert.ok(model.workflows.length >= 6);
   assert.ok(model.cards.length > 50);
   assert.ok(model.flows.length > 60);
@@ -121,4 +121,32 @@ test("export module merges 2-slice PRO unit at the seam with full RMO->PRO->COM-
   const svg = exporters.toSvg(model);
   assert.ok(svg.includes("fill-rule=\"evenodd\""), "SVG renders vector 8-tooth gear for PRO");
   assert.ok(svg.includes("Order Biller"));
+});
+
+test("data-introducing PRO exports as white rounded card with property text and top-right vector gear in SVG", () => {
+  const state = builder.projectEvents([
+    { type: "BoardTitleSet", title: "White PRO Export" },
+    { type: "ServiceAdded", name: "Payments", lane: "payments" },
+    { type: "WorkflowAdded", goal: "Pay" },
+    { type: "SliceAdded", wflIndex: 0, sliceType: "pro", at: 1, autoPlaceholder: true },
+  ]);
+  const proPair = builder.findProPairs(state)[0];
+  builder.applyEvent(state, { type: "CardRenamed", cardId: proPair.leftProId, title: "Process Payment" });
+  builder.applyEvent(state, {
+    type: "CardPropsSet",
+    cardId: proPair.leftProId,
+    props: [{ name: "status", value: "Paid" }],
+  });
+
+  const model = extractModel(state);
+  const proCard = model.cards.find((c) => c.kind === "pro");
+  assert.equal(proCard.hasBody, true);
+  assert.equal(proCard.fill, "#ffffff");
+  assert.ok(proCard.bodyLines.includes("status: Paid"));
+
+  const svg = exporters.toSvg(model);
+  assert.ok(svg.includes('fill="#ffffff"'), "white card rect for data-introducing PRO");
+  assert.ok(svg.includes("status: Paid"), "property text included inside PRO card");
+  assert.ok(svg.includes("scale(0.45)"), "top-right gear icon scaled onto white PRO card");
+  assert.ok(svg.includes('fill-rule="evenodd"'), "top-right vector gear path present");
 });

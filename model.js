@@ -362,16 +362,25 @@
           14
         );
         const pair = rightProPairById.get(c.id) || null;
-        const w = pair ? 136 : c.kind === "pro" ? 136 : Math.max(190, Math.min(360, maxChars * 7.6 + 32));
-        const h = pair ? 78 : c.kind === "pro" ? 72 : lines.length ? hdrH + 14 + lines.length * 18 : 54;
+        const hasBody = lines.length > 0;
+        const cardW = Math.max(190, Math.min(360, maxChars * 7.6 + 32));
+        const w = c.kind === "pro" && !hasBody ? 136 : cardW;
+        const h =
+          c.kind === "pro" && !hasBody
+            ? pair
+              ? 78
+              : 72
+            : hasBody
+              ? hdrH + 14 + lines.length * 18
+              : 54;
         return {
           ...c,
           w: Math.round(w),
           h: Math.round(h),
-          hdrH: lines.length ? hdrH : Math.round(h),
-          hasBody: lines.length > 0,
-          fill: pal.fill,
-          hdrFill: pal.hdrFill,
+          hdrH: hasBody ? hdrH : Math.round(h),
+          hasBody,
+          fill: c.kind === "pro" && hasBody ? "#ffffff" : pal.fill,
+          hdrFill: c.kind === "pro" && hasBody ? "#f8fafc" : pal.hdrFill,
           stroke: pal.stroke,
           pair,
         };

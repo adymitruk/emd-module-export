@@ -296,7 +296,7 @@
           topBox: { x: c.x, y: c.y, w: c.w, h: c.h },
           botBox: { x: c.x, y: c.y, w: c.w, h: c.h },
         });
-      } else if (c.kind === "pro") {
+      } else if (c.kind === "pro" && !c.hasBody) {
         objects.push(
           lucidProcessBlock(safeId, c.x, c.y, c.w, c.h, c.fill, c.stroke, c.title, {
             z: z++,
@@ -512,7 +512,7 @@
       const bodyStr = (c.bodyLines || []).join("\n");
       shapes.push({
         id: c.id,
-        type: c.kind === "pro" ? "oval" : "rectangle",
+        type: c.kind === "pro" && !c.hasBody ? "oval" : "rectangle",
         text: bodyStr ? `${c.title}\n---\n${bodyStr}` : c.title,
         boundingBox: { x: c.x, y: c.y, w: c.w, h: c.h },
         style: {
@@ -604,7 +604,7 @@
       idOf.set(c.id, cid);
       const bodyStr = (c.bodyLines || []).map(escHtml).join("<br/>");
       const label = bodyStr ? `<b>${escHtml(c.title)}</b><hr/>${bodyStr}` : `<b>${escHtml(c.title)}</b>`;
-      const shapeStyle = c.kind === "pro" ? "ellipse;" : "rounded=1;";
+      const shapeStyle = c.kind === "pro" && !c.hasBody ? "ellipse;" : "rounded=1;";
       cells.push(
         `        <mxCell id="${cid}" value="${escXml(label)}" style="${shapeStyle}whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=6;fillColor=${c.fill};strokeColor=${c.stroke};fontColor=#111827;" vertex="1" parent="1">\n          <mxGeometry x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" as="geometry"/>\n        </mxCell>`
       );
@@ -709,7 +709,7 @@
     for (const c of model.cards) {
       const txt = c.bodyLines && c.bodyLines.length ? `${c.title}\n${c.bodyLines.join("\n")}` : c.title;
       pushBox(c.id, c.x, c.y, c.w, c.h, c.fill, c.stroke, txt, {
-        ellipse: c.kind === "pro",
+        ellipse: c.kind === "pro" && !c.hasBody,
         valign: c.hasBody ? "top" : "middle",
       });
     }
@@ -967,7 +967,7 @@
 
     // Cards
     for (const c of model.cards) {
-      if (c.kind === "pro") {
+      if (c.kind === "pro" && !c.hasBody) {
         const cx = c.x + c.w / 2;
         const cy = c.y + c.h / 2 + 10;
         const gx = Math.round(cx - 24);
@@ -997,6 +997,13 @@
           `  <text x="${c.x + 10}" y="${ly}" font-size="11.5" fill="#1f2937">${escXml(line)}</text>`
         );
       });
+      if (c.kind === "pro" && c.hasBody) {
+        const gx = Math.round(c.x + c.w - 28);
+        const gy = Math.round(c.y + 7);
+        parts.push(
+          `  <g transform="translate(${gx},${gy}) scale(0.45)"><path fill="#334155" fill-rule="evenodd" d="M39.10 20.51 L44.74 20.71 L44.74 27.29 L39.10 27.49 L37.14 32.21 L40.99 36.34 L36.34 40.99 L32.21 37.14 L27.49 39.10 L27.29 44.74 L20.71 44.74 L20.51 39.10 L15.79 37.14 L11.66 40.99 L7.01 36.34 L10.86 32.21 L8.90 27.49 L3.26 27.29 L3.26 20.71 L8.90 20.51 L10.86 15.79 L7.01 11.66 L11.66 7.01 L15.79 10.86 L20.51 8.90 L20.71 3.26 L27.29 3.26 L27.49 8.90 L32.21 10.86 L36.34 7.01 L40.99 11.66 L37.14 15.79 Z M24 17 A7 7 0 1 0 24 31 A7 7 0 1 0 24 17 Z"/></g>`
+        );
+      }
     }
 
     // MAP sticky notes
