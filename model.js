@@ -427,7 +427,9 @@
         bySlice.get(c.slc).push(c);
       }
       for (const arr of bySlice.values()) {
-        const sumH = arr.reduce((sum, c) => sum + c.h, 0) + Math.max(0, arr.length - 1) * 14;
+        const sumH =
+          arr.reduce((sum, c) => sum + c.h + (c.kind === "pro" && c.hasBody ? 54 : 0), 0) +
+          Math.max(0, arr.length - 1) * 14;
         maxH = Math.max(maxH, sumH);
       }
       if (b.band === "mba" && raw.maps.length) {

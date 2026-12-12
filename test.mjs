@@ -123,7 +123,7 @@ test("export module merges 2-slice PRO unit at the seam with full RMO->PRO->COM-
   assert.ok(svg.includes("Order Biller"));
 });
 
-test("data-introducing PRO exports as white rounded card with property text and top-right vector gear in SVG", () => {
+test("data-introducing PRO exports as white rounded card with property text and split gear below in SVG", () => {
   const state = builder.projectEvents([
     { type: "BoardTitleSet", title: "White PRO Export" },
     { type: "ServiceAdded", name: "Payments", lane: "payments" },
@@ -147,6 +147,7 @@ test("data-introducing PRO exports as white rounded card with property text and 
   const svg = exporters.toSvg(model);
   assert.ok(svg.includes('fill="#ffffff"'), "white card rect for data-introducing PRO");
   assert.ok(svg.includes("status: Paid"), "property text included inside PRO card");
-  assert.ok(svg.includes("scale(0.45)"), "top-right gear icon scaled onto white PRO card");
-  assert.ok(svg.includes('fill-rule="evenodd"'), "top-right vector gear path present");
+  assert.ok(!svg.includes("scale(0.45)"), "split gear rendered at full size below white PRO card");
+  assert.ok(svg.includes('fill-rule="evenodd"'), "split vector gear path present below PRO card");
+  assert.ok(svg.includes('<line x1="24" y1="2" x2="24" y2="46"'), "seam divider on split gear below PRO card");
 });
