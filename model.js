@@ -244,6 +244,24 @@
         const id = art.id || `${kind}-${slc}-${autoIdx++}`;
         const h2 = art.querySelector(":scope > h2");
         const titleTxt = cleanText(h2 ? h2.textContent : kind.toUpperCase());
+        const domProps = [];
+        const domCols = [];
+        const propsEl = art.querySelector(":scope > .props");
+        if (propsEl) {
+          propsEl.querySelectorAll(":scope > div").forEach((row) => {
+            const k = cleanText(row.querySelector("dt")?.textContent || "");
+            const v = cleanText(row.querySelector("dd")?.textContent || "");
+            if (k || v) domProps.push({ name: k, value: v });
+          });
+          propsEl.querySelectorAll(":scope > table.collection").forEach((tbl) => {
+            const caption = cleanText(tbl.querySelector("caption")?.textContent || "");
+            const headers = [...tbl.querySelectorAll("thead th")].map((th) => cleanText(th.textContent));
+            const rows = [...tbl.querySelectorAll("tbody tr")].map((tr) =>
+              [...tr.querySelectorAll("td")].map((td) => cleanText(td.textContent))
+            );
+            domCols.push({ caption, headers, rows });
+          });
+        }
         cards.push({
           id,
           kind,
@@ -251,6 +269,9 @@
           band,
           lane,
           title: titleTxt,
+          props: domProps,
+          collections: domCols,
+          wire: null,
           bodyLines: domArticleBodyLines(art, kind),
         });
       });
@@ -275,7 +296,7 @@
       wfls.reduce((m, w) => Math.max(m, w.end), 0)
     );
 
-    return { title, slices, wfls, usrs, svcs, cards, maps, joins };
+    return { title, slices, wfls, usrs, svcs, cards, maps, gwts: [], joins };
   }
 
   function rawFromState(state) {
@@ -299,19 +320,137 @@
       band: c.band,
       lane: c.lane || "",
       title: cleanText(c.title),
+      props: Array.isArray(c.props) ? c.props : [],
+      collections: Array.isArray(c.collections) ? c.collections : [],
+      wire: c.wire || null,
       bodyLines: stateCardBodyLines(c),
     }));
     const maps = (state.maps || []).map((m) => ({ slc: m.slc, text: cleanText(m.text) }));
-    const joins = (state.joins || []).map((j) => ({
-      from: j.from || j.fromId || j.from_id,
-      to: j.to || j.toId || j.to_id,
-    }));
+    const gwts = (state.gwts || [])
+      .filter((g) => g && !g.isEmd && Array.isArray(g.cards) && g.cards.length)
+      .map((g, i) => ({
+        id: g.id || `gwt-${g.slc}-${i + 1}`,
+        slc: g.slc,
+        cards: g.cards,
+      }));
+    const joins = (state.joins || [])
+      .map((j) => {
+        if (typeof j === "string") {
+          const idx = j.indexOf(":");
+          return idx > 0 ? { from: j.slice(0, idx).trim(), to: j.slice(idx + 1).trim() } : null;
+        }
+        return j ? { from: j.from || j.fromId || j.from_id, to: j.to || j.toId || j.to_id } : null;
+      })
+      .filter((j) => j && j.from && j.to);
     const slices = Math.max(
       state.slices || 0,
       cards.reduce((m, c) => Math.max(m, c.slc), 0),
       wfls.reduce((m, w) => Math.max(m, w.end), 0)
     );
-    return { title, slices, wfls, usrs, svcs, cards, maps, joins };
+    return { title, slices, wfls, usrs, svcs, cards, maps, gwts, joins };
+  }
+
+  function wireCellStr(cell) {
+    if (cell == null) return "";
+    if (typeof cell === "string") return cleanText(cell);
+    if (typeof cell === "object") {
+      if (cell.value != null && String(cell.value)) return cleanText(cell.value);
+      if (cell.text != null && String(cell.text)) return cleanText(cell.text);
+      if (cell.content) return wireCellStr(cell.content);
+      if (cell.type || cell.kind) return wireNodeLines(cell, 0).join(" ");
+    }
+    return "";
+  }
+
+  function collectionBoxSize(col) {
+    const hdrs = Array.isArray(col.headers) ? col.headers : [];
+    const rows = Array.isArray(col.rows) ? col.rows : [];
+    const cols = Math.max(1, hdrs.length, rows.reduce((m, r) => Math.max(m, (r || []).length), 0));
+    const capH = cleanText(col.caption) ? 18 : 0;
+    const hdrH = hdrs.some((h) => cleanText(h)) ? 20 : 0;
+    const rowsH = rows.length * 20;
+    const hdrChars = hdrs.reduce((s, h) => s + String(h || "").length, 0);
+    const maxRowChars = rows.reduce(
+      (m, r) => Math.max(m, (r || []).reduce((s, c) => s + wireCellStr(c).length, 0)),
+      0
+    );
+    const w = Math.max(170, Math.min(420, Math.max(cols * 56, Math.round(Math.max(hdrChars, maxRowChars) * 7.2) + cols * 14 + 24)));
+    return [w, capH + hdrH + rowsH + 6];
+  }
+
+  function wireBoxSize(node) {
+    if (!node || typeof node !== "object") return [120, 20];
+    const kind = node.kind || node.type || "";
+    switch (kind) {
+      case "heading":
+        return [Math.max(120, Math.min(400, Math.round(cleanText(node.text).length * 8 + 20))), 22];
+      case "label":
+      case "span": {
+        const len = cleanText(node.caption).length + cleanText(node.text).length + 2;
+        return [Math.max(100, Math.min(380, Math.round(len * 7.2 + 20))), 20];
+      }
+      case "radio":
+      case "check": {
+        const t = cleanText(wireCellStr(node.label) || node.value || "");
+        return [Math.max(110, Math.min(360, Math.round(t.length * 7.2 + 36))), 20];
+      }
+      case "text":
+      case "date":
+      case "input":
+      case "dropdown": {
+        const lbl = cleanText(node.caption || node.label || node.dataProp || node.prop || "");
+        const val = cleanText(node.value || node.selected || "");
+        return [Math.max(130, Math.min(380, Math.round((lbl.length + val.length + 5) * 7.4 + 28))), 26];
+      }
+      case "button":
+        return [Math.max(72, Math.min(240, Math.round(cleanText(node.text || node.label).length * 7.8 + 26))), 24];
+      case "table": {
+        const hdrs = Array.isArray(node.headers) ? node.headers : [];
+        const rows = Array.isArray(node.rows) ? node.rows : [];
+        const cols = Math.max(1, hdrs.length, rows.reduce((m, r) => Math.max(m, (r || []).length), 0));
+        const hdrChars = hdrs.reduce((s, h) => s + wireCellStr(h).length, 0);
+        const rowChars = rows.reduce((m, r) => Math.max(m, (r || []).reduce((s, c) => s + wireCellStr(c).length, 0)), 0);
+        const w = Math.max(160, Math.min(420, Math.max(cols * 56, Math.round(Math.max(hdrChars, rowChars) * 7.2) + cols * 14 + 16)));
+        return [w, (hdrs.length ? 20 : 0) + rows.length * 20 + 6];
+      }
+      case "col": {
+        let mw = 120;
+        let th = 0;
+        const ch = node.children || [];
+        ch.forEach((c, i) => {
+          const [cw, chh] = wireBoxSize(c);
+          mw = Math.max(mw, cw);
+          th += chh + (i + 1 < ch.length ? 4 : 0);
+        });
+        return [mw, th];
+      }
+      case "row": {
+        let sw = 0;
+        let mh = 22;
+        const ch = node.children || [];
+        ch.forEach((c, i) => {
+          const [cw, chh] = wireBoxSize(c);
+          sw += cw + (i + 1 < ch.length ? 6 : 0);
+          mh = Math.max(mh, chh);
+        });
+        return [Math.max(120, Math.min(420, sw)), mh];
+      }
+      case "area":
+      case "group": {
+        const leg = cleanText(node.legend || node.title || "");
+        let mw = 140;
+        let th = leg ? 20 : 6;
+        const ch = node.children || [];
+        ch.forEach((c, i) => {
+          const [cw, chh] = wireBoxSize(c);
+          mw = Math.max(mw, cw + 12);
+          th += chh + (i + 1 < ch.length ? 4 : 0);
+        });
+        return [Math.max(150, Math.min(420, mw)), th + 6];
+      }
+      default:
+        return [140, 22];
+    }
   }
 
   function buildNormalizedModel(raw) {
@@ -356,22 +495,41 @@
       .map((c) => {
         const pal = PALETTE[c.kind] || PALETTE.scr;
         const lines = c.bodyLines || [];
+        const props = Array.isArray(c.props) ? c.props : [];
+        const collections = Array.isArray(c.collections) ? c.collections : [];
         const maxChars = Math.max(
           c.title.length,
           lines.reduce((m, l) => Math.max(m, l.length), 0),
           14
         );
         const pair = rightProPairById.get(c.id) || null;
-        const hasBody = lines.length > 0;
-        const cardW = Math.max(190, Math.min(360, maxChars * 7.6 + 32));
-        const w = c.kind === "pro" && !hasBody ? 136 : cardW;
+        const hasBody = lines.length > 0 || props.length > 0 || collections.length > 0 || !!c.wire;
+        let structW = Math.max(190, Math.min(360, maxChars * 7.6 + 32));
+        let structH = 0;
+        if (c.wire) {
+          const [ww, wh] = wireBoxSize(c.wire);
+          structW = Math.min(440, Math.max(structW, ww + 20));
+          structH += wh + 10;
+        }
+        if (props.length) {
+          structH += props.length * 16 + 6;
+        }
+        for (const col of collections) {
+          const [cw, ch] = collectionBoxSize(col);
+          structW = Math.min(440, Math.max(structW, cw + 20));
+          structH += ch + 6;
+        }
+        if (structH === 0 && lines.length) {
+          structH = lines.length * 18;
+        }
+        const w = c.kind === "pro" && !hasBody ? 136 : structW;
         const h =
           c.kind === "pro" && !hasBody
             ? pair
               ? 78
               : 72
             : hasBody
-              ? hdrH + 14 + lines.length * 18
+              ? Math.max(hdrH + 14 + lines.length * 18, hdrH + 12 + structH)
               : 54;
         return {
           ...c,
@@ -407,6 +565,10 @@
     for (let i = 0; i < svcs.length; i++) {
       bands.push({ key: `lba:${svcs[i].lane}`, band: "lba", lane: svcs[i].lane, name: svcs[i].name });
     }
+    const visibleGwts = (raw.gwts || []).filter((g) => g.slc >= 1 && g.slc <= sliceCount);
+    if (visibleGwts.length) {
+      bands.push({ key: "gwt:", band: "gwt", lane: "gwt", name: "GWT" });
+    }
 
     const cardBandKey = (c) => {
       if (c.band === "mba") return "mba:";
@@ -434,6 +596,18 @@
       }
       if (b.band === "mba" && raw.maps.length) {
         maxH = Math.max(maxH, 120);
+      }
+      if (b.band === "gwt") {
+        let gwtMax = 80;
+        for (const g of visibleGwts) {
+          let gh = 8;
+          for (const gc of g.cards || []) {
+            const pLen = Array.isArray(gc.props) ? gc.props.length : 0;
+            gh += (pLen ? 22 + pLen * 14 : 26) + 4;
+          }
+          gwtMax = Math.max(gwtMax, gh);
+        }
+        maxH = Math.max(maxH, gwtMax);
       }
       rowY[b.key] = curY;
       rowH[b.key] = maxH;
@@ -565,6 +739,27 @@
       });
     }
 
+    const gwtBaseY = rowY["gwt:"] || curY;
+    const gwts = visibleGwts.map((g) => {
+      const s = Math.max(1, Math.min(sliceCount, g.slc));
+      const gw = Math.max(170, colWidths[s] - 8);
+      const gx = Math.round(colX[s] + (colWidths[s] - gw) / 2);
+      let gh = 8;
+      for (const gc of g.cards || []) {
+        const pLen = Array.isArray(gc.props) ? gc.props.length : 0;
+        gh += (pLen ? 22 + pLen * 14 : 26) + 4;
+      }
+      return {
+        id: g.id,
+        slc: s,
+        cards: g.cards,
+        x: gx,
+        y: gwtBaseY,
+        w: Math.round(gw),
+        h: Math.max(40, gh),
+      };
+    });
+
     const totalW = colX[sliceCount + 1] + padX;
     const totalH = curY + 24;
 
@@ -575,6 +770,7 @@
       lanes,
       cards,
       maps,
+      gwts,
       flows,
       bounds: { w: Math.round(totalW), h: Math.round(totalH) },
     };

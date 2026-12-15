@@ -1036,11 +1036,517 @@
     return parts.join("\n");
   }
 
+  // ---- Google Drawings / Slides (.pptx) OOXML Vector Exporter ----
+  function srgbHex(hex) {
+    const h = String(hex || "").trim().replace(/^#/, "");
+    return h.length >= 6 ? h.slice(0, 6).toUpperCase() : "FFFFFF";
+  }
+
+  function cleanStr(s) {
+    return String(s || "").replace(/\s+/g, " ").trim();
+  }
+
+  function dataClassColors(dc, defFill, defStroke) {
+    const cls = String(dc || "");
+    if (cls.includes("com-data")) return ["DCEEFF", "2563EB"];
+    if (cls.includes("rmo-data")) return ["DCFCE7", "16A34A"];
+    return [srgbHex(defFill), srgbHex(defStroke)];
+  }
+
+  function wireCellStr(cell) {
+    if (cell == null) return "";
+    if (typeof cell === "string") return cleanStr(cell);
+    if (typeof cell === "object") {
+      if (cell.value != null && String(cell.value)) return cleanStr(cell.value);
+      if (cell.text != null && String(cell.text)) return cleanStr(cell.text);
+      if (cell.content) return wireCellStr(cell.content);
+    }
+    return "";
+  }
+
+  function wireCellClass(cell) {
+    if (!cell || typeof cell !== "object") return "";
+    if (cell.dataClass) return cell.dataClass;
+    if (cell.content) return wireCellClass(cell.content);
+    return "";
+  }
+
+  function pptxPalette(kind) {
+    const p = {
+      scr: { fill: "FFFFFF", hdrFill: "E9EDF3", stroke: "475569" },
+      pro: { fill: "ECECEC", hdrFill: "DCDCDC", stroke: "525252" },
+      com: { fill: "C5E8F8", hdrFill: "7EBFE0", stroke: "1F76A8" },
+      rmo: { fill: "D8F3DF", hdrFill: "8DCEA4", stroke: "2B7A4B" },
+      evt: { fill: "FFE0C2", hdrFill: "F0B07A", stroke: "B85D19" },
+      err: { fill: "F8D0D0", hdrFill: "E8A0A0", stroke: "B91C1C" },
+    };
+    return p[kind] || p.scr;
+  }
+
+  function wireHeightEst(node) {
+    if (!node || typeof node !== "object") return 22;
+    const k = node.kind || node.type || "";
+    switch (k) {
+      case "heading": return 22;
+      case "label":
+      case "span":
+      case "radio":
+      case "check": return 20;
+      case "text":
+      case "date":
+      case "input":
+      case "dropdown": return 26;
+      case "button": return 24;
+      case "table": {
+        const hdrs = Array.isArray(node.headers) ? node.headers.length : 0;
+        const rows = Array.isArray(node.rows) ? node.rows.length : 0;
+        return (hdrs ? 20 : 0) + rows * 20 + 6;
+      }
+      case "col":
+        return (node.children || []).reduce((s, c, i, a) => s + wireHeightEst(c) + (i + 1 < a.length ? 4 : 0), 0);
+      case "row":
+        return (node.children || []).reduce((m, c) => Math.max(m, wireHeightEst(c)), 22);
+      case "area":
+      case "group": {
+        const leg = cleanStr(node.legend || node.title);
+        return (leg ? 20 : 6) + (node.children || []).reduce((s, c, i, a) => s + wireHeightEst(c) + (i + 1 < a.length ? 4 : 0), 0) + 6;
+      }
+      default: return 22;
+    }
+  }
+
+  function toPptxWithMeta(model) {
+    const EMU_PER_PX = 9525;
+    const MAX_SLIDE_EMU = 45720000;
+    const widthPx = Math.max(640, Math.round((model.bounds && model.bounds.w) || 640));
+    const heightPx = Math.max(360, Math.round((model.bounds && model.bounds.h) || 360));
+    const rawW = widthPx * EMU_PER_PX;
+    const rawH = heightPx * EMU_PER_PX;
+    const scale = Math.min(1, MAX_SLIDE_EMU / rawW, MAX_SLIDE_EMU / rawH);
+    const slideCx = Math.max(1, Math.round(rawW * scale));
+    const slideCy = Math.max(1, Math.round(rawH * scale));
+
+    const emu = (px) => Math.max(0, Math.round(px * EMU_PER_PX * scale));
+    const pt = (v) => Math.max(150, Math.round(v * scale));
+    const strokeEmu = (pxW) => Math.max(6350, Math.round(pxW * EMU_PER_PX * scale));
+
+    let nextId = 2;
+    const allocId = () => nextId++;
+    const chunks = [];
+
+    const xfrmXml = (x, y, w, h, flipH, flipV) =>
+      `<a:xfrm${flipH ? ' flipH="1"' : ""}${flipV ? ' flipV="1"' : ""}><a:off x="${emu(x)}" y="${emu(y)}"/><a:ext cx="${emu(w)}" cy="${emu(h)}"/></a:xfrm>`;
+
+    function pushRectShape(prst, name, x, y, w, h, fillHex, strokeHex, strokePx, paragraphs, vAnchor, pad) {
+      const id = allocId();
+      const avLst = prst === "roundRect" ? '<a:avLst><a:gd name="adj" fmla="val 6000"/></a:avLst>' : "<a:avLst/>";
+      const fillXml = fillHex ? `<a:solidFill><a:srgbClr val="${srgbHex(fillHex)}"/></a:solidFill>` : "<a:noFill/>";
+      const lnXml =
+        strokeHex && strokePx > 0
+          ? `<a:ln w="${strokeEmu(strokePx)}"><a:solidFill><a:srgbClr val="${srgbHex(strokeHex)}"/></a:solidFill></a:ln>`
+          : "<a:ln><a:noFill/></a:ln>";
+      const hIns = emu(pad ? pad[0] : 0);
+      const vIns = emu(pad ? pad[1] : 0);
+      let pXml = '<a:p><a:endParaRPr lang="en-US"/></a:p>';
+      if (paragraphs && paragraphs.length) {
+        pXml = paragraphs
+          .map(
+            ([txt, bold, colHex, sz, algn]) =>
+              `<a:p><a:pPr algn="${algn || "l"}"/><a:r><a:rPr lang="en-US" sz="${pt(sz || 950)}"${bold ? ' b="1"' : ""}><a:solidFill><a:srgbClr val="${srgbHex(colHex)}"/></a:solidFill><a:latin typeface="Arial"/><a:cs typeface="Arial"/></a:rPr><a:t>${escXml(txt)}</a:t></a:r></a:p>`
+          )
+          .join("");
+      }
+      chunks.push(
+        `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${escXml(name)}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrmXml(x, y, Math.max(2, w), Math.max(2, h))}<a:prstGeom prst="${prst}">${avLst}</a:prstGeom>${fillXml}${lnXml}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="${hIns}" tIns="${vIns}" rIns="${hIns}" bIns="${vIns}" anchor="${vAnchor || "t"}"><a:noAutofit/></a:bodyPr><a:lstStyle/>${pXml}</p:txBody></p:sp>`
+      );
+    }
+
+    function pushConnector(name, x1, y1, x2, y2, strokeHex, strokePx, arrowEnd) {
+      const id = allocId();
+      const x = Math.min(x1, x2);
+      const y = Math.min(y1, y2);
+      const cx = Math.abs(x2 - x1);
+      const cy = Math.abs(y2 - y1);
+      const tail = arrowEnd ? '<a:tailEnd type="triangle" w="med" len="med"/>' : "";
+      chunks.push(
+        `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${id}" name="${escXml(name)}"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>${xfrmXml(x, y, cx, cy, x2 < x1, y2 < y1)}<a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom><a:ln w="${strokeEmu(strokePx)}"><a:solidFill><a:srgbClr val="${srgbHex(strokeHex)}"/></a:solidFill>${tail}</a:ln></p:spPr></p:cxnSp>`
+      );
+    }
+
+    function beginGroup(name, x, y, w, h) {
+      const id = allocId();
+      const ex = emu(x);
+      const ey = emu(y);
+      const ew = emu(Math.max(2, w));
+      const eh = emu(Math.max(2, h));
+      chunks.push(
+        `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="${escXml(name)}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="${ex}" y="${ey}"/><a:ext cx="${ew}" cy="${eh}"/><a:chOff x="${ex}" y="${ey}"/><a:chExt cx="${ew}" cy="${eh}"/></a:xfrm></p:grpSpPr>`
+      );
+    }
+
+    function endGroup() {
+      chunks.push("</p:grpSp>");
+    }
+
+    function pushGear(cxPx, cyPx) {
+      const size = 44;
+      const gx = cxPx - size / 2;
+      const gy = cyPx - size / 2;
+      const verts = [
+        [39100, 20510], [44740, 20710], [44740, 27290], [39100, 27490],
+        [37140, 32210], [40990, 36340], [36340, 40990], [32210, 37140],
+        [27490, 39100], [27290, 44740], [20710, 44740], [20510, 39100],
+        [15790, 37140], [11660, 40990], [7010, 36340], [10860, 32210],
+        [8900, 27490], [3260, 27290], [3260, 20710], [8900, 20510],
+        [10860, 15790], [7010, 11660], [11660, 7010], [15790, 10860],
+        [20510, 8900], [20710, 3260], [27290, 3260], [27490, 8900],
+        [32210, 10860], [36340, 7010], [40990, 11660], [37140, 15790],
+      ];
+      const pathCmds =
+        `<a:moveTo><a:pt x="${verts[0][0]}" y="${verts[0][1]}"/></a:moveTo>` +
+        verts.slice(1).map(([px, py]) => `<a:lnTo><a:pt x="${px}" y="${py}"/></a:lnTo>`).join("") +
+        "<a:close/>";
+      const id = allocId();
+      chunks.push(
+        `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="PRO Gear"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrmXml(gx, gy, size, size)}<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="48000" h="48000">${pathCmds}</a:path></a:pathLst></a:custGeom><a:solidFill><a:srgbClr val="334155"/></a:solidFill><a:ln w="6350"><a:solidFill><a:srgbClr val="1E293B"/></a:solidFill></a:ln></p:spPr></p:sp>`
+      );
+      const hole = 13;
+      pushRectShape("ellipse", "PRO Gear Hub", cxPx - hole / 2, cyPx - hole / 2, hole, hole, "FFFFFF", "334155", 1.0, [], "ctr", [0, 0]);
+      pushConnector("PRO Seam", cxPx, gy + 2, cxPx, gy + size - 2, "FFFFFF", 1.0, false);
+    }
+
+    function pushTableGrid(prefix, x, y, w, headers, rows, hdrFill, stroke) {
+      const cols = Math.max(1, headers.length, rows.reduce((m, r) => Math.max(m, r.length), 0));
+      const colW = w / cols;
+      let cy = y;
+      if (headers.length) {
+        headers.forEach((ht, ci) => {
+          pushRectShape("rect", `${prefix} hdr ${ci}`, x + ci * colW, cy, colW, 20, hdrFill, stroke, 0.75, [[ht, true, "111827", 900, "l"]], "ctr", [4, 1]);
+        });
+        cy += 20;
+      }
+      rows.forEach((row, ri) => {
+        for (let ci = 0; ci < cols; ci++) {
+          const cell = row[ci] || { txt: "", dc: "" };
+          const [cf, cs] = dataClassColors(cell.dc, "FFFFFF", stroke);
+          pushRectShape("rect", `${prefix} r${ri}c${ci}`, x + ci * colW, cy, colW, 20, cf, cs, 0.75, [[cell.txt, false, "1F2937", 900, "l"]], "ctr", [4, 1]);
+        }
+        cy += 20;
+      });
+      return cy;
+    }
+
+    function pushWireNode(node, x, y, w, cardTitle) {
+      if (!node || typeof node !== "object") return y;
+      const k = node.kind || node.type || "";
+      switch (k) {
+        case "heading": {
+          const t = cleanStr(node.text);
+          if (!t) return y;
+          pushRectShape("rect", `${cardTitle} Heading`, x, y, w, 22, null, null, 0, [[t, true, "0F172A", 1050, "l"]], "ctr", [2, 1]);
+          return y + 22;
+        }
+        case "label":
+        case "span": {
+          const c = cleanStr(node.caption);
+          const t = cleanStr(node.text);
+          const line = c && t ? `${c}: ${t}` : c || t;
+          if (!line) return y;
+          const hasCls = /com-data|rmo-data/.test(node.dataClass || "");
+          const [fill, stroke] = dataClassColors(node.dataClass, "FFFFFF", "CBD5E1");
+          pushRectShape(hasCls ? "roundRect" : "rect", `${cardTitle} Label`, x, y, w, 20, hasCls ? fill : null, hasCls ? stroke : null, 0.75, [[line, false, "1E293B", 950, "l"]], "ctr", [4, 1]);
+          return y + 20;
+        }
+        case "radio":
+        case "check": {
+          const mark = node.checked ? "[x]" : "[ ]";
+          const txt = cleanStr(wireCellStr(node.label) || node.value || "");
+          const full = txt ? `${mark} ${txt}` : mark;
+          const hasCls = /com-data|rmo-data/.test(node.dataClass || "");
+          const [fill, stroke] = dataClassColors(node.dataClass, "FFFFFF", "CBD5E1");
+          pushRectShape("roundRect", `${cardTitle} Radio`, x, y, w, 20, hasCls ? fill : null, hasCls ? stroke : null, 0.75, [[full, false, "1E293B", 950, "l"]], "ctr", [4, 1]);
+          return y + 20;
+        }
+        case "text":
+        case "date":
+        case "input": {
+          const lbl = cleanStr(node.caption || node.label || node.dataProp || node.prop || "input");
+          const val = cleanStr(node.value);
+          const txt = val ? `${lbl}: ${val}` : lbl;
+          const [fill, stroke] = dataClassColors(node.dataClass, "FFFFFF", "94A3B8");
+          pushRectShape("roundRect", `${cardTitle} Input`, x, y, w, 24, fill, stroke, 1.0, [[txt, false, "0F172A", 950, "l"]], "ctr", [6, 2]);
+          return y + 26;
+        }
+        case "dropdown": {
+          const lbl = cleanStr(node.caption || node.dataProp || "select");
+          const sel = cleanStr(node.selected);
+          const txt = sel ? `${lbl}: ${sel} v` : `${lbl} v`;
+          const [fill, stroke] = dataClassColors(node.dataClass, "FFFFFF", "94A3B8");
+          pushRectShape("roundRect", `${cardTitle} Select`, x, y, w, 24, fill, stroke, 1.0, [[txt, false, "0F172A", 950, "l"]], "ctr", [6, 2]);
+          return y + 26;
+        }
+        case "button": {
+          const lbl = cleanStr(node.text || node.label);
+          if (!lbl) return y;
+          const [fill, stroke] = dataClassColors(node.dataClass, "E2E8F0", "475569");
+          const bw = Math.min(w, Math.max(64, lbl.length * 8 + 24));
+          pushRectShape("roundRect", `${cardTitle} Button`, x, y, bw, 22, fill, stroke, 1.0, [[lbl, true, "0F172A", 950, "ctr"]], "ctr", [4, 1]);
+          return y + 24;
+        }
+        case "table": {
+          const hdrs = (node.headers || []).map(wireCellStr);
+          const rows = (node.rows || []).map((r) => (r || []).map((c) => ({ txt: wireCellStr(c), dc: wireCellClass(c) })));
+          return pushTableGrid(`${cardTitle} WireTable`, x, y, w, hdrs, rows, "E2E8F0", "94A3B8") + 4;
+        }
+        case "col": {
+          let cy = y;
+          (node.children || []).forEach((ch, i, arr) => {
+            cy = pushWireNode(ch, x, cy, w, cardTitle);
+            if (i + 1 < arr.length) cy += 2;
+          });
+          return cy;
+        }
+        case "row": {
+          const children = node.children || [];
+          if (!children.length) return y;
+          const gap = 4;
+          const cw = Math.max(36, (w - gap * (children.length - 1)) / children.length);
+          let maxY = y;
+          children.forEach((ch, i) => {
+            maxY = Math.max(maxY, pushWireNode(ch, x + i * (cw + gap), y, cw, cardTitle));
+          });
+          return maxY;
+        }
+        case "area":
+        case "group": {
+          const estH = Math.max(28, wireHeightEst(node));
+          pushRectShape("roundRect", `${cardTitle} Area`, x, y, w, estH, "F8FAFC", "CBD5E1", 1.0, [], "t", [0, 0]);
+          let cy = y + 4;
+          const leg = cleanStr(node.legend || node.title);
+          if (leg) {
+            pushRectShape("rect", `${cardTitle} Legend`, x + 6, cy, Math.max(20, w - 12), 16, null, null, 0, [[leg, true, "475569", 900, "l"]], "ctr", [2, 0]);
+            cy += 16;
+          }
+          (node.children || []).forEach((ch) => {
+            cy = pushWireNode(ch, x + 6, cy, Math.max(40, w - 12), cardTitle);
+          });
+          return y + Math.max(estH, cy - y + 4);
+        }
+        default:
+          return y;
+      }
+    }
+
+    function pushStandardCard(c, overrideColors) {
+      const pal = overrideColors || pptxPalette(c.kind);
+      const cx = c.x;
+      const cy = c.y;
+      const cw = c.w;
+      const ch = c.h;
+      beginGroup(`Card: ${c.title}`, cx, cy, cw, ch);
+      pushRectShape("roundRect", `${c.title} bg`, cx, cy, cw, ch, pal.fill, pal.stroke, 1.5, [], "t", [0, 0]);
+      const hh = c.hasBody ? c.hdrH : ch;
+      pushRectShape("roundRect", `${c.title} header`, cx, cy, cw, hh, c.hasBody ? pal.hdrFill : pal.fill, pal.stroke, 1.5, [[c.title, true, "111827", 1100, "l"]], "ctr", [8, 2]);
+      let curY = cy + hh + 6;
+      const innerW = Math.max(40, cw - 16);
+      const props = Array.isArray(c.props) ? c.props : [];
+      const collections = Array.isArray(c.collections) ? c.collections : [];
+      if (c.kind === "scr" && c.wire) {
+        curY = pushWireNode(c.wire, cx + 8, curY, innerW, c.title);
+      } else if (props.length) {
+        const lines = props
+          .map((p) => {
+            const k = cleanStr(p && p.name);
+            const v = cleanStr(p && p.value);
+            return k || v ? (v ? `${k}: ${v}` : k) : "";
+          })
+          .filter(Boolean);
+        if (lines.length) {
+          const ph = lines.length * 16 + 4;
+          pushRectShape("rect", `${c.title} props`, cx + 6, curY, Math.max(20, cw - 12), ph, null, null, 0, lines.map((l) => [l, false, "1F2937", 950, "l"]), "t", [4, 1]);
+          curY += ph + 2;
+        }
+      }
+      collections.forEach((col, ci) => {
+        const cap = cleanStr(col && col.caption);
+        if (cap) {
+          pushRectShape("rect", `${c.title} col ${ci} cap`, cx + 8, curY, innerW, 16, null, null, 0, [[cap, true, "1F2937", 900, "l"]], "ctr", [2, 0]);
+          curY += 16;
+        }
+        const hdrs = (col.headers || []).map(cleanStr).filter(Boolean).length ? (col.headers || []).map(cleanStr) : [];
+        const rows = (col.rows || []).map((r) =>
+          (r || []).map((cell) => ({
+            txt: cleanStr(typeof cell === "string" ? cell : cell && (cell.value != null ? cell.value : cell.name || "")),
+            dc: "",
+          }))
+        );
+        curY = pushTableGrid(`${c.title} col ${ci}`, cx + 8, curY, innerW, hdrs, rows, pal.hdrFill, pal.stroke) + 4;
+      });
+      if (!c.wire && !props.length && !collections.length && Array.isArray(c.bodyLines) && c.bodyLines.length) {
+        pushRectShape("rect", `${c.title} lines`, cx + 6, curY, Math.max(20, cw - 12), Math.max(20, ch - hh - 8), null, null, 0, c.bodyLines.map((l) => [l, false, "1F2937", 950, "l"]), "t", [4, 1]);
+      }
+      endGroup();
+    }
+
+    // 1. Background lanes
+    for (const lane of model.lanes || []) {
+      const totalW = Math.max(lane.w, lane.rowX + lane.rowW - lane.x);
+      beginGroup(`Lane: ${lane.name}`, lane.x, lane.y, totalW, lane.h);
+      pushRectShape("roundRect", `${lane.name} band`, lane.rowX, lane.y, lane.rowW, lane.h, "F8FAFC", "E2E8F0", 1.0, [], "t", [0, 0]);
+      pushRectShape("roundRect", `${lane.name} chip`, lane.x, lane.y, lane.w, 38, "FFFFFF", "CBD5E1", 1.25, [[lane.name, true, "1E293B", 1050, "ctr"]], "ctr", [6, 2]);
+      endGroup();
+    }
+
+    // 2. Connectors behind cards
+    const cardMap = new Map((model.cards || []).map((c) => [c.id, c]));
+    (model.flows || []).forEach((f, idx) => {
+      const src = cardMap.get(f.fromId);
+      const dst = cardMap.get(f.toId);
+      if (!src || !dst) return;
+      const stagger = ((idx % 5) - 2) * 4;
+      let pts;
+      if (dst.kind === "pro" && dst.hasBody) {
+        const sx = src.x + src.w / 2;
+        const sy = src.y;
+        const tx = dst.x + dst.w / 2 - 22;
+        const ty = dst.y + dst.h + 28;
+        pts = [[sx, sy], [sx, ty], [tx, ty]];
+      } else if (src.kind === "pro" && src.hasBody) {
+        const sx = src.x + src.w / 2 + 22;
+        const sy = src.y + src.h + 28;
+        const tx = dst.x + dst.w / 2;
+        const ty = dst.y;
+        pts = [[sx, sy], [tx, sy], [tx, ty]];
+      } else {
+        const up = dst.y < src.y;
+        const sx = src.x + src.w / 2;
+        const sy = up ? src.y : src.y + src.h;
+        const tx = dst.x + dst.w / 2;
+        const ty = up ? dst.y + dst.h : dst.y;
+        if (Math.abs(sx - tx) < 1) {
+          pts = [[sx, sy], [tx, ty]];
+        } else {
+          const midY = Math.max(8, (sy + ty) / 2 + stagger);
+          pts = [[sx, sy], [sx, midY], [tx, midY], [tx, ty]];
+        }
+      }
+      const segs = [];
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [x1, y1] = pts[i];
+        const [x2, y2] = pts[i + 1];
+        if (Math.abs(x2 - x1) >= 0.5 || Math.abs(y2 - y1) >= 0.5) segs.push([x1, y1, x2, y2]);
+      }
+      if (!segs.length) return;
+      const color = dst.kind === "err" || src.kind === "err" ? "B91C1C" : "334155";
+      if (segs.length === 1) {
+        pushConnector(`Flow ${f.id}`, segs[0][0], segs[0][1], segs[0][2], segs[0][3], color, 1.5, true);
+      } else {
+        const minX = Math.min(...segs.map((s) => Math.min(s[0], s[2])));
+        const minY = Math.min(...segs.map((s) => Math.min(s[1], s[3])));
+        const maxX = Math.max(...segs.map((s) => Math.max(s[0], s[2])));
+        const maxY = Math.max(...segs.map((s) => Math.max(s[1], s[3])));
+        beginGroup(`Flow ${f.id}`, minX, minY, Math.max(4, maxX - minX), Math.max(4, maxY - minY));
+        segs.forEach(([x1, y1, x2, y2], si) => {
+          pushConnector(`Flow ${f.id} seg ${si}`, x1, y1, x2, y2, color, 1.5, si + 1 === segs.length);
+        });
+        endGroup();
+      }
+    });
+
+    // 3. Workflows
+    for (const wf of model.workflows || []) {
+      beginGroup(`WFL: ${wf.goal}`, wf.x, wf.y, wf.w, wf.h);
+      pushRectShape("roundRect", `WFL box: ${wf.goal}`, wf.x, wf.y, wf.w, Math.max(24, wf.h - 12), "EFF6FF", "2563EB", 1.25, [[wf.goal, true, "1D4ED8", 1100, "l"]], "ctr", [8, 2]);
+      pushConnector(`WFL arrow: ${wf.goal}`, wf.x, wf.y + wf.h - 6, wf.x + wf.w, wf.y + wf.h - 6, "2563EB", 2.25, true);
+      endGroup();
+    }
+
+    // 4. Cards & PRO gears
+    for (const c of model.cards || []) {
+      if (c.kind === "pro" && !c.hasBody) {
+        const gh = Math.max(72, c.h);
+        beginGroup(`PRO: ${c.title}`, c.x, c.y, c.w, gh);
+        pushRectShape("rect", `${c.title} title`, c.x, c.y, c.w, 22, null, null, 0, [[c.title, true, "111827", 1050, "ctr"]], "ctr", [2, 0]);
+        pushGear(c.x + c.w / 2, c.y + gh - 24);
+        endGroup();
+      } else if (c.kind === "pro") {
+        beginGroup(`PRO: ${c.title}`, c.x, c.y, c.w, c.h + 52);
+        pushStandardCard(c, { fill: "FFFFFF", hdrFill: "F8FAFC", stroke: "525252" });
+        pushGear(c.x + c.w / 2, c.y + c.h + 28);
+        endGroup();
+      } else {
+        pushStandardCard(c);
+      }
+    }
+
+    // 5. MAP notes
+    for (const m of model.maps || []) {
+      pushRectShape("roundRect", `MAP: ${m.text}`, m.x, m.y, m.w, m.h, "FFF6B8", "CA8A04", 1.2, [[m.text, true, "713F12", 950, "ctr"]], "ctr", [6, 2]);
+    }
+
+    // 6. GWT timelines (only if present)
+    for (const g of model.gwts || []) {
+      beginGroup(`GWT: ${g.id}`, g.x, g.y, g.w, g.h);
+      pushRectShape("roundRect", `${g.id} frame`, g.x, g.y, g.w, g.h, "F8FAFC", "CBD5E1", 1.0, [], "t", [0, 0]);
+      let cy = g.y + 4;
+      const cw = Math.max(40, g.w - 8);
+      (g.cards || []).forEach((gc, idx) => {
+        const pal = pptxPalette(gc.kind);
+        const lines = (gc.props || []).map((p) => (p.value ? `${cleanStr(p.name)}: ${cleanStr(p.value)}` : cleanStr(p.name))).filter(Boolean);
+        const ch = lines.length ? 22 + lines.length * 14 : 26;
+        pushRectShape("roundRect", `GWT card ${idx}: ${gc.title}`, g.x + 4, cy, cw, ch, pal.fill, pal.stroke, 1.0, [], "t", [0, 0]);
+        const paras = [[cleanStr(gc.title), true, "111827", 950, "l"], ...lines.map((l) => [l, false, "1F2937", 850, "l"])];
+        pushRectShape("rect", `GWT text ${idx}`, g.x + 6, cy + 2, cw - 4, ch - 4, null, null, 0, paras, "t", [4, 1]);
+        cy += ch + 4;
+      });
+      endGroup();
+    }
+
+    const slideXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+      `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${chunks.join("")}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
+
+    const presentationXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+      `<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="${slideCx}" cy="${slideCy}" type="custom"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`;
+
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>`;
+    const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>`;
+    const presRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/></Relationships>`;
+    const masterRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/></Relationships>`;
+    const layoutRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>`;
+    const slideRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`;
+    const masterXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr></p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr algn="l"><a:defRPr sz="2400"><a:latin typeface="Arial"/><a:cs typeface="Arial"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle><a:lvl1pPr algn="l"><a:defRPr sz="1100"><a:latin typeface="Arial"/><a:cs typeface="Arial"/></a:defRPr></a:lvl1pPr></p:bodyStyle><p:otherStyle><a:lvl1pPr algn="l"><a:defRPr sz="1000"><a:latin typeface="Arial"/><a:cs typeface="Arial"/></a:defRPr></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>`;
+    const layoutXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="blank" preserve="1"><p:cSld name="Blank"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
+    const themeXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="EMD Theme"><a:themeElements><a:clrScheme name="EMD"><a:dk1><a:srgbClr val="111827"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="1E293B"/></a:dk2><a:lt2><a:srgbClr val="F8FAFC"/></a:lt2><a:accent1><a:srgbClr val="2563EB"/></a:accent1><a:accent2><a:srgbClr val="B85D19"/></a:accent2><a:accent3><a:srgbClr val="2B7A4B"/></a:accent3><a:accent4><a:srgbClr val="CA8A04"/></a:accent4><a:accent5><a:srgbClr val="1F76A8"/></a:accent5><a:accent6><a:srgbClr val="B91C1C"/></a:accent6><a:hlink><a:srgbClr val="2563EB"/></a:hlink><a:folHlink><a:srgbClr val="1D4ED8"/></a:folHlink></a:clrScheme><a:fontScheme name="Arial"><a:majorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface="Arial"/></a:majorFont><a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface="Arial"/></a:minorFont></a:fontScheme><a:fmtScheme name="EMD"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="28575"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
+
+    const bytes = buildZip([
+      { name: "[Content_Types].xml", data: contentTypesXml },
+      { name: "_rels/.rels", data: rootRelsXml },
+      { name: "ppt/presentation.xml", data: presentationXml },
+      { name: "ppt/_rels/presentation.xml.rels", data: presRelsXml },
+      { name: "ppt/slideMasters/slideMaster1.xml", data: masterXml },
+      { name: "ppt/slideMasters/_rels/slideMaster1.xml.rels", data: masterRelsXml },
+      { name: "ppt/slideLayouts/slideLayout1.xml", data: layoutXml },
+      { name: "ppt/slideLayouts/_rels/slideLayout1.xml.rels", data: layoutRelsXml },
+      { name: "ppt/theme/theme1.xml", data: themeXml },
+      { name: "ppt/slides/slide1.xml", data: slideXml },
+      { name: "ppt/slides/_rels/slide1.xml.rels", data: slideRelsXml },
+    ]);
+    return { bytes, widthPx, heightPx };
+  }
+
+  function toPptxZip(model) {
+    return toPptxWithMeta(model).bytes;
+  }
+
   return {
     buildZip,
     toLucidClipboardHtml,
     toLucidStandardJson,
     toLucidZip,
+    toPptxWithMeta,
+    toPptxZip,
     toDrawioXml,
     toExcalidrawClipboardJson,
     toExcalidrawFileJson,

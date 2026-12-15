@@ -144,6 +144,19 @@
         showToast(`Downloaded ${baseName}.lucid`);
         break;
       }
+      case "dl-pptx": {
+        const bytes = exp.toPptxZip(model);
+        downloadBlob(
+          new Blob([bytes], {
+            type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          }),
+          `${baseName}.pptx`
+        );
+        showToast(
+          "Exported .pptx — open in Google Slides and copy/paste into Google Drawings for editable native shapes."
+        );
+        break;
+      }
       case "copy-gdraw-png": {
         const svg = exp.toSvg(model);
         const png = await svgToPngBlob(svg);
@@ -316,9 +329,10 @@
         "    </div>",
         "  </div>",
         '  <div class="emd-export-row">',
-        '    <div class="emd-export-row-head"><span class="emd-export-row-title">Google Drawings / Docs</span><span class="emd-export-row-hint">Crisp PNG paste or SVG import</span></div>',
+        '    <div class="emd-export-row-head"><span class="emd-export-row-title">Google Drawings / Slides</span><span class="emd-export-row-hint">Editable vector .pptx (Slides → Drawings)</span></div>',
         '    <div class="emd-export-btns">',
-        '      <button type="button" class="is-primary" data-emd-export="copy-gdraw-png">Copy Image</button>',
+        '      <button type="button" class="is-primary" data-emd-export="dl-pptx">Google Drawings / Slides (.pptx)</button>',
+        '      <button type="button" data-emd-export="copy-gdraw-png">Copy Image</button>',
         '      <button type="button" data-emd-export="dl-svg">.svg</button>',
         '      <button type="button" data-emd-export="dl-png">.png</button>',
         "    </div>",

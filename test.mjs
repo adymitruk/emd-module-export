@@ -151,3 +151,72 @@ test("data-introducing PRO exports as white rounded card with property text and 
   assert.ok(svg.includes('fill-rule="evenodd"'), "split vector gear path present below PRO card");
   assert.ok(svg.includes('<line x1="24" y1="2" x2="24" y2="46"'), "seam divider on split gear below PRO card");
 });
+
+test("toPptxWithMeta emits valid OOXML package without <a:tbl>, schemeClr, or duplicate IDs", () => {
+  const md = fs.readFileSync(path.join(repoRoot, "projects/unconference-organizer/EMD.md"), "utf8");
+  const state = builder.projectEvents(compile.emdToEvents(md));
+  const model = extractModel(state);
+  const { bytes, widthPx, heightPx } = exporters.toPptxWithMeta(model);
+  assert.ok(bytes instanceof Uint8Array);
+  assert.equal(bytes[0], 0x50);
+  assert.equal(bytes[1], 0x4b);
+  assert.ok(widthPx >= 640 && heightPx >= 360);
+
+  const buf = Buffer.from(bytes);
+  const eocdOff = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.ok(eocdOff >= 22);
+  const entryCount = buf.readUInt16LE(eocdOff + 10);
+  const cdOff = buf.readUInt32LE(eocdOff + 16);
+  const files = new Map();
+  let pos = cdOff;
+  for (let i = 0; i < entryCount; i++) {
+    assert.equal(buf.readUInt32LE(pos), 0x02014b50);
+    const usize = buf.readUInt32LE(pos + 24);
+    const nlen = buf.readUInt16LE(pos + 28);
+    const elen = buf.readUInt16LE(pos + 30);
+    const klen = buf.readUInt16LE(pos + 32);
+    const lhOff = buf.readUInt32LE(pos + 42);
+    const name = buf.subarray(pos + 46, pos + 46 + nlen).toString("utf8");
+    pos += 46 + nlen + elen + klen;
+    const lnlen = buf.readUInt16LE(lhOff + 26);
+    const lelen = buf.readUInt16LE(lhOff + 28);
+    const dStart = lhOff + 30 + lnlen + lelen;
+    files.set(name, buf.subarray(dStart, dStart + usize).toString("utf8"));
+  }
+
+  for (const req of [
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "ppt/presentation.xml",
+    "ppt/_rels/presentation.xml.rels",
+    "ppt/slideMasters/slideMaster1.xml",
+    "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+    "ppt/slideLayouts/slideLayout1.xml",
+    "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+    "ppt/theme/theme1.xml",
+    "ppt/slides/slide1.xml",
+    "ppt/slides/_rels/slide1.xml.rels",
+  ]) {
+    assert.ok(files.has(req), `missing OOXML part ${req}`);
+  }
+
+  const slide = files.get("ppt/slides/slide1.xml");
+  assert.ok(!slide.includes("<a:tbl"), "PPTX must not emit <a:tbl> tables");
+  assert.ok(!slide.includes("schemeClr"), "slide1.xml must use explicit srgbClr colors");
+  assert.ok(slide.includes("<p:grpSp>"));
+  assert.ok(slide.includes("<p:cxnSp>"));
+  assert.ok(slide.includes("<a:custGeom>"));
+  assert.ok(slide.includes('flipH="1"') || slide.includes('flipV="1"'));
+
+  const seenIds = new Set();
+  for (const m of slide.matchAll(/<p:cNvPr id="(\d+)"/g)) {
+    const id = Number(m[1]);
+    assert.ok(id >= 1);
+    assert.ok(!seenIds.has(id), `duplicate cNvPr id ${id}`);
+    seenIds.add(id);
+  }
+  for (const m of slide.matchAll(/ (?:x|y|cx|cy)="(-?\d+)"/g)) {
+    const val = Number(m[1]);
+    assert.ok(val >= 0 && val <= 45720000, `EMU out of bounds: ${val}`);
+  }
+});

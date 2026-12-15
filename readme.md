@@ -7,7 +7,7 @@ Exports the active Event Model Diagram (including 2-slice split-gear **PRO** pro
 | Target | Clipboard Format (`Ctrl+V` / `Cmd+V`) | Downloadable File |
 | --- | --- | --- |
 | **Lucidchart** | `text/html` native `<span data-lucid-type="application/vnd.lucid.chart.objects">` + Mermaid plain-text fallback | `.lucid` Standard Import ZIP (`document.json`), `.drawio` XML |
-| **Google Drawings / Docs / Slides** | `image/png` rendered from vector SVG | `.svg`, `.png` |
+| **Google Drawings / Docs / Slides** | `image/png` rendered from vector SVG | `.pptx` (editable native vectors via Google Slides → Drawings), `.svg`, `.png` |
 | **Miro** | Slice × Band TSV (`text/plain`) + HTML `<table>` (`text/html`) for Sticky Notes / Table paste, plus `image/png` | `.csv` card inventory, `.svg` |
 | **draw.io (diagrams.net)** | `<mxGraphModel>` XML (`text/plain`) | `.drawio` |
 | **Excalidraw** | `{"type":"excalidraw/clipboard",...}` JSON (`text/plain`) | `.excalidraw` |
